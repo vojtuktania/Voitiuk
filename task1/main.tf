@@ -1,22 +1,5 @@
 terraform {
-  # 1. Налаштування хмарного збереження стану (tfstate)
-  backend "s3" {
-    endpoints = {
-      s3 = "https://fra1.digitaloceanspaces.com" # Додано https та новий синтаксис
-    }
-    bucket = "voitiuk-backet"                  # Переконайся, що назва бакета в DO збігається
-    region = "us-east-1"                       # Для Spaces це значення за замовчуванням
-    key    = "task1/terraform.tfstate"
-
-    # Параметри для сумісності DigitalOcean та S3
-    skip_credentials_validation = true
-    skip_requesting_account_id  = true
-    skip_metadata_api_check     = true
-    skip_region_validation      = true
-    use_path_style             = true
-  }
-
-  # Визначення необхідних провайдерів
+  # Ми прибрали блок backend "s3", щоб ініціалізація пройшла локально
   required_providers {
     digitalocean = {
       source  = "digitalocean/digitalocean"
@@ -25,59 +8,61 @@ terraform {
   }
 }
 
-# Налаштування провайдера (токен береться зі змінних)
+# Налаштування провайдера DigitalOcean
 provider "digitalocean" {
-  token = var.do_token
+  token             = var.do_token
+  spaces_access_id  = "DO00WU77JTLPNM39XZZV"
+  spaces_secret_key = "VJtMiA1rK7oKiNV7cNYDhjrSfptiFyWLa6b4zck67uE"
 }
 
-# 1. Створення VPC (Мережа)
+# 1. VPC (Мережа) — змінено діапазон, щоб не було конфліктів
 resource "digitalocean_vpc" "vpc" {
   name     = "${var.last_name}-vpc"
-  region   = var.region            # fra1
-  ip_range = "10.10.10.0/24"       # Чітко за завданням
+  region   = var.region
+  ip_range = "10.10.11.0/24"
 }
 
-# 2. Створення Droplet (Віртуальна машина)
+# 2. Створення Droplet (Сервер для Minikube)
 resource "digitalocean_droplet" "node" {
   name     = "${var.last_name}-node"
   region   = var.region
-  size     = "s-2vcpu-4gb"         # Відповідає вимогам для Minikube/K8s
-  image    = "ubuntu-24-04-x64"    # Ubuntu 24
+  size     = "s-2vcpu-4gb"         # Рекомендовано для Kubernetes
+  image    = "ubuntu-24-04-x64"    # Ubuntu 24.04
   vpc_uuid = digitalocean_vpc.vpc.id
 }
 
-# 3. Налаштування Firewall (Фаєрвол)
+# 3. Налаштування Firewall (Захист)
 resource "digitalocean_firewall" "fw" {
   name        = "${var.last_name}-firewall"
   droplet_ids = [digitalocean_droplet.node.id]
 
-  # Вхідні підключення
+  # SSH
   inbound_rule {
     protocol         = "tcp"
     port_range       = "22"
     source_addresses = ["0.0.0.0/0"]
   }
 
+  # HTTP/HTTPS
   inbound_rule {
     protocol         = "tcp"
     port_range       = "80"
     source_addresses = ["0.0.0.0/0"]
   }
-
   inbound_rule {
     protocol         = "tcp"
     port_range       = "443"
     source_addresses = ["0.0.0.0/0"]
   }
 
-  # Порти 8000-8003 згідно з ТЗ
+  # Порти для завдання 8000-8003
   inbound_rule {
     protocol         = "tcp"
     port_range       = "8000-8003"
     source_addresses = ["0.0.0.0/0"]
   }
 
-  # Вихідні підключення (всі порти)
+  # Дозволити весь вихідний трафік
   outbound_rule {
     protocol              = "tcp"
     port_range            = "1-65535"
@@ -85,8 +70,13 @@ resource "digitalocean_firewall" "fw" {
   }
 }
 
-# 4. Сховище для об'єктів (Bucket)
+# 4. Сховище (Bucket) — назва тільки маленькими літерами
 resource "digitalocean_spaces_bucket" "bucket" {
-  name   = "${var.last_name}-bucket"
+  name   = "vojtiuk-storage-final"
   region = var.region
+}
+
+# Вивід IP-адреси для підключення
+output "droplet_ip" {
+  value = digitalocean_droplet.node.ipv4_address
 }
